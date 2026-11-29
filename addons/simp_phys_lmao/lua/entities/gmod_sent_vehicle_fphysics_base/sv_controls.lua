@@ -14,7 +14,8 @@
 	откатом на стандартные константы KEY_*), связывает их через numpad и
 	контролирует:
 	  - газ, тормоз/задний ход, руль, ускорение (WOT), ручник, сцепление, КПП;
-	  - кнопку [R] запуска/остановки двигателя;
+	  - кнопку [R] двигателя: заглушенный мотор заводится только УДЕРЖАНИЕМ
+	    (стартер крутит, пока кнопка зажата), работающий глушится нажатием;
 	  - кнопку [F] фар (0 выкл -> габариты -> ближний -> дальний -> выкл);
 	  - кнопку [B] противотуманных фар и неона (FogLightsEnabled);
 	  - кнопку [H] звукового сигнала (требует заряд АКБ > 15%);
@@ -68,6 +69,124 @@ local function isDriverBlocked(ply)
 	return false
 end
 
+--[[---------------------------------------------------------------------------
+	Запуск двигателя удержанием [R]
+
+	Пока водитель держит [R], крутится стартер. Мотор схватывает только после
+	удержания CRANK_MIN..CRANK_MAX секунд (время случайное на каждую попытку).
+	Холодный мотор, повреждённый двигатель (EHP < 50 / startdelay) и слабый
+	АКБ (< 35%) удлиняют прокрутку, прогретый мотор заводится быстрее.
+	Отпустил [R] раньше - мотор не завёлся, нужно крутить заново.
+	Долгая прокрутка постепенно сажает аккумулятор.
+---------------------------------------------------------------------------]]
+local CRANK_MIN = 1.2          -- минимальное время удержания [R], сек
+local CRANK_MAX = 2.8          -- максимальное время удержания [R], сек
+local CRANK_WARM_MUL = 0.5     -- прогретый мотор (>= 50 градусов) заводится в 2 раза быстрее
+local CRANK_DRAIN_EVERY = 1.5  -- каждые N сек прокрутки стартер забирает 1% АКБ
+local CRANK_SOUND = "vehicles/v8/v8_start_loop1.wav"
+
+function ENT:CalcCrankTime()
+	local need = math.Rand(CRANK_MIN, CRANK_MAX)
+
+	if self:GetEngineTemp() >= 50 then
+		need = need * CRANK_WARM_MUL
+	end
+
+	-- Повреждённый кузов/мотор увеличивает время схватывания
+	if self.startdelay then
+		need = need + (tonumber(self.startdelay) or 0)
+	elseif self:GetEngineHP() < 50 then
+		need = need + (50 - self:GetEngineHP()) * 0.04
+	end
+
+	-- Слабый аккумулятор крутит вяло
+	local bat = self:GetBattery()
+	if bat < 35 then
+		need = need + (35 - bat) * 0.04
+	end
+
+	return need
+end
+
+function ENT:StopCranking()
+	if self.StarterSnd then
+		self.StarterSnd:Stop()
+		self.StarterSnd = nil
+	end
+
+	self._crankStart = nil
+	self._crankNeed = nil
+	self._crankNextDrain = nil
+end
+
+function ENT:BeginCranking()
+	if self:EngineActive() or self._crankStart then return end
+
+	-- Полностью севший или снятый аккумулятор
+	if self:GetBattery() < 5 then
+		self:EmitSound("weapons/pistol/pistol_empty.wav", 65, 95)
+		return
+	end
+
+	-- Слабый заряд (< 16%): стартер щёлкает и просаживает остаток
+	if self:GetBattery() < 16 then
+		self:EmitSound(self.snd_starter_bad or "vehicles/v8/v8_stop1.wav", 70, 90)
+		self:SetBattery(math.max(self:GetBattery() - 2, 5))
+		return
+	end
+
+	if not self:CanStartEngine() then
+		self:EmitSound(self.snd_starter_bad or "vehicles/v8/v8_stop1.wav", 70, 95)
+		return
+	end
+
+	local ct = CurTime()
+	self._crankStart = ct
+	self._crankNeed = self:CalcCrankTime()
+	self._crankNextDrain = ct + CRANK_DRAIN_EVERY
+
+	if self.StarterSnd then
+		self.StarterSnd:Stop()
+	end
+	self.StarterSnd = CreateSound(self, self.snd_crank or CRANK_SOUND)
+	self.StarterSnd:SetSoundLevel(75)
+	self.StarterSnd:PlayEx(0.85, 100)
+end
+
+function ENT:UpdateCranking(ct, keyHeld)
+	if not self._crankStart then return end
+
+	-- Отпустил [R] раньше времени, вышел из машины или мотор уже работает
+	if not keyHeld or not IsValid(self:GetDriver()) or self:EngineActive() then
+		self:StopCranking()
+		return
+	end
+
+	-- Долгая прокрутка сажает аккумулятор
+	if ct >= self._crankNextDrain then
+		self._crankNextDrain = ct + CRANK_DRAIN_EVERY
+		self:SetBattery(math.max(self:GetBattery() - 1, 5))
+	end
+
+	if self:GetBattery() < 16 or not self:CanStartEngine() then
+		self:StopCranking()
+		self:EmitSound(self.snd_starter_bad or "vehicles/v8/v8_stop1.wav", 70, 90)
+		return
+	end
+
+	-- Лёгкое "качание" тона стартера, чтобы прокрутка звучала живо
+	if self.StarterSnd then
+		self.StarterSnd:ChangePitch(95 + math.sin(ct * 9) * 6, 0.05)
+	end
+
+	if ct - self._crankStart >= self._crankNeed then
+		self:StopCranking()
+		-- Успешный запуск тратит 1% пускового тока
+		self:SetBattery(math.max(self:GetBattery() - 1, 5))
+		self:StartEngine()
+	end
+end
+
 function ENT:ClearNumpadBinds()
 	if istable(self.keys) then
 		for i = 1, #self.keys do
@@ -98,6 +217,7 @@ end
 
 function ENT:OnDriverChanged(newDriver)
 	self:ResetExternalInputs()
+	self:StopCranking()
 
 	if self.HornKeyIsDown then
 		self.HornKeyIsDown = false
@@ -203,7 +323,12 @@ function ENT:HandleNumpadEvent(ply, slot, isDown)
 	-- Кнопки однократного нажатия (двигатель, фары, ПТФ/неон, круиз)
 	if isDown then
 		if slot == "eng" then
-			self:ToggleEngineRequest()
+			-- Работающий мотор глушится нажатием, заглушенный заводится только удержанием [R]
+			if self:EngineActive() then
+				self:StopEngine()
+			else
+				self:BeginCranking()
+			end
 		elseif slot == "lgts" then
 			self._lgtsHoldStart = CurTime()
 			self:CycleHeadlights(false)
@@ -231,6 +356,9 @@ end)
 
 function ENT:ReadControlState(driver, ct)
 	if not IsValid(driver) or not driver:IsPlayer() or isDriverBlocked(driver) then
+		-- Прокрутка стартера обрывается, если водитель вышел или потерял управление
+		self:UpdateCranking(ct, false)
+
 		-- Если водитель вышел, открыл меню/чат или потерял сознание - сбрасываем педали и гудок
 		self.PressedKeys["W"] = 0
 		self.PressedKeys["A"] = 0
@@ -271,6 +399,9 @@ function ENT:ReadControlState(driver, ct)
 	end
 
 	local raw = self._rawNumpad or {}
+
+	-- Стартер крутит, пока зажата [R]
+	self:UpdateCranking(ct, tobool(raw["eng"]))
 
 	self.PressedKeys["W"] = raw["fwd"] and 1 or 0
 	self.PressedKeys["S"] = raw["bck"] and 1 or 0
