@@ -1,0 +1,73 @@
+{
+	"id": "heal_all",
+	"name": "Лечение",
+	"desc": "Стационарное лечение в городском госпитале.",
+	"success": "Вам оказали медицинскую помощь.",
+	"active": true,
+	"stop_anytime": false,
+	"fail_ondeath": true,
+	"cool_down": 0,
+	"cool_down_onfail": 60,
+	"cooldow_perply": true,
+	"team_whitelist": {
+		"TEAM_POLICE": true,
+		"TEAM_WARDEN": true,
+		"TEAM_DETECTIVE": true,
+		"TEAM_SWAT": true,
+		"TEAM_POLICESV": true,
+		"TEAM_FBI": true,
+		"TEAM_FBISWAT": true,
+		"TEAM_REF": true,
+		"TEAM_FIREFIGHTER": true,
+		"TEAM_MAYOR": true,
+		"TEAM_INS": true,
+		"TEAM_TRAFFIC": true
+	},
+	"objects": [
+		{
+			"type": "Wait time",
+			"desc": "Прохождение лечения",
+			"time": 5,
+			"events": [
+				[
+					"Cinematic camera",
+					{
+						"endtime": 5,
+						"text": "",
+						"cam_start": {
+							"pos": "[7533 4150 620]",
+							"ang": "{26 90 0}",
+							"fov": 75
+						},
+						"cam_end": {
+							"pos": "[7533 4300 600]",
+							"ang": "{28 90 0}",
+							"fov": 75
+						},
+						"cam_speed": 1.2,
+						"fov_speed": 1.2,
+						"effect": true
+					}
+				],
+				[
+					"Set HP",
+					[true]
+				]
+			]
+		},
+		{
+			"type": "End of quest",
+			"desc": "Вам оказали медицинскую помощь.",
+			"reward": {
+				"DarkRP money": [-80]
+			},
+			"events": [
+				[
+					"Teleport player",
+					["[7532.5559 5345.0352 -55.9688]", "{0 -90 0}", true]
+				]
+			]
+		}
+	],
+	"team_blacklist": true
+}
