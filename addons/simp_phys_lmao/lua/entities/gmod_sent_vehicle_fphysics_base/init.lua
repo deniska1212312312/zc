@@ -71,9 +71,63 @@ function ENT:OnThrottleChanged(name, old, new)
 	end
 end
 
+--[[---------------------------------------------------------------------------
+	Трение колёс о дорогу
+
+	Колёса - физические сферы с материалом "jeeptire", вращение которых
+	заблокировано AdvBallsocket относительно кузова и рулевого мастера (sv_spawn.lua).
+	Тягу, торможение и боковое сцепление считает скрипт (sv_physics.lua), поэтому
+	на ходу колёса должны скользить без трения ("friction_00"), как в оригинальном
+	simfphys (ENT:SetPhysics). Иначе заблокированные колёса трутся об асфальт всем
+	весом машины и гасят тягу: руль крутится, мотор ревёт, а машина почти не едет
+	ни вперёд, ни назад.
+
+	"jeeptire" включается только для удержания стоящей машины: без водителя,
+	на ручнике или тормозе на малой скорости и на месте без газа (не катится с горки).
+---------------------------------------------------------------------------]]
+local WHEEL_MAT_GRIP = "jeeptire"
+local WHEEL_MAT_FREE = "friction_00"
+local HOLD_SPEED_BRAKE = 50
+local HOLD_SPEED_IDLE = 15
+
+function ENT:SetWheelPhysics(enable)
+	enable = tobool(enable)
+	if self._wheelPhysEnabled == enable then return end
+	if not istable(self.Wheels) then return end
+
+	local mat = enable and WHEEL_MAT_GRIP or WHEEL_MAT_FREE
+	local applied = false
+
+	for i = 1, #self.Wheels do
+		local w = self.Wheels[i]
+		local wPhys = IsValid(w) and w:GetPhysicsObject()
+		if IsValid(wPhys) then
+			wPhys:SetMaterial(mat)
+			applied = true
+		end
+	end
+
+	if applied then
+		self._wheelPhysEnabled = enable
+	end
+end
+
+function ENT:UpdateWheelPhysics()
+	local absSpeed = math.abs(self.ForwardSpeed or 0)
+	local throttle = self:GetThrottle() or 0
+	local braking = (self.Brake or 0) > 0 or self:GetHandBrakeEnabled()
+
+	local hold = not IsValid(self:GetDriver())
+		or (braking and absSpeed < HOLD_SPEED_BRAKE)
+		or (throttle < 0.02 and absSpeed < HOLD_SPEED_IDLE)
+
+	self:SetWheelPhysics(hold)
+end
+
 function ENT:Think()
 	if self._simInitialized then
 		self:SimulateVehicle(CurTime())
+		self:UpdateWheelPhysics()
 
 		if isfunction(self.OnTick) then
 			self:OnTick()
